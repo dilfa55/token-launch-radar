@@ -281,6 +281,7 @@
       ),
       el('p', { class: 'sub', text: 'The size curve is an ordinary least-squares fit of ln(market cap) on ln(TVL) over the snapshot\u2019s ' + m.n_fit + ' live-token protocols (CEX excluded). Its slope of ' + m.slope + ' says big protocols trade at a much smaller multiple of TVL than small ones, so a flat multiple would overvalue the giants. Each category\u2019s factor is the median of its live peers\u2019 market cap against the curve, shrunk toward 1 with weight n / (n + 4) and clamped to [0.25, 4]; a category with no live peer gets 1.' }),
       el('p', { class: 'sub', text: 'Held out, not fitted: a deterministic 5-fold check over the same ' + h.n_fit + ' live-token protocols gives a median absolute log error of ' + h.fitted_median_abs_log_err + ' for this model against ' + h.baseline_median_abs_log_err + ' for a flat 0.25 x TVL baseline. Age is the time since the protocol was first listed, the best record of how long it has run with no token; an unlisted age uses ' + m.unknown_age_days + ' days. The early radar is every rankable pre-token protocol below the watchlist floor, by TVL, and the live-token protocols are set aside with their market caps shown.' }),
+      el('p', { class: 'sub', text: 'Rank ranges by bootstrap: the curve and the peer factors are refitted on ' + DATA.bootstrap_reps + ' resamples (drawn with replacement, seeded) of the live-token peers, and every row is rescored under each refit. A row\u2019s detail view shows its rank across those refits as a 10th-to-90th percentile range: a narrow range holds its place whatever the peer sample, a wide one says the peers do not pin it down.' }),
       el('table', { class: 'peers' },
         el('caption', { class: 'sub', text: 'Category peer factors: the largest live-peer groups first.' }),
         el('thead', null, el('tr', null,
@@ -327,6 +328,7 @@
         el('div', null, el('span', { text: 'Growth multiplier' }), el('b', { class: 'num', text: 'x ' + row.growth_multiplier })),
         el('div', null, el('span', { text: 'Age with no token' }), el('b', { class: 'num', text: fmtAge(row.age_days) })),
         el('div', null, el('span', { text: 'Maturity multiplier' }), el('b', { class: 'num', text: 'x ' + row.maturity_multiplier })),
+        el('div', null, el('span', { text: 'Rank across ' + DATA.bootstrap_reps + ' bootstrap refits' }), el('b', { class: 'num', text: '#' + row.rank_low + ' – #' + row.rank_high })),
         el('div', { class: 'total' }, el('span', { text: 'Implied value' }), el('b', { class: 'num', text: fmtUsd(row.implied_value_usd) }))
       ),
       el('p', { class: 'sub', text: 'Model ' + DATA.model_version + ': the same function scores every protocol. The page recomputes this row as ' + fmtUsd(recomputed) + (recomputed === row.implied_value_usd ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.') + ' This is an estimate, not a price: it says what the token would be worth if the market priced this protocol like its live-token peers, not whether or when a token comes.' })

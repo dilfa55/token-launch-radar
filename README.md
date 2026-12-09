@@ -19,6 +19,8 @@ The value is fitted from the snapshot itself, at run time, not chosen by hand:
 
 Validated, not just fitted: a deterministic 5-fold held-out check over the same 119 live-token protocols gives a median absolute log error of **1.21** for this model against **1.602** for a flat 0.25 x TVL baseline.
 
+**Rank ranges by bootstrap.** The curve and the peer factors are refitted on 40 resamples (drawn with replacement, seeded, so two runs agree) of the live-token peers, and every row is rescored under each refit. Each row carries its rank's 10th-to-90th percentile across the refits: a narrow range holds its place whatever the peer sample, a wide one says the peers do not pin it down. The detail view of every protocol shows its range.
+
 ## The board
 
 - **178 rows**: all 40 watchlist protocols (TVL >= $50M, no token on record) plus 138 rankable pre-token protocols below the floor.

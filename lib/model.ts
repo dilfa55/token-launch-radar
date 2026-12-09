@@ -116,6 +116,9 @@ export interface BoardRow {
   watchlist: boolean;
   age_days: number | null;
   implied_value_usd: number;
+  /** The row's rank across 40 deterministic bootstrap refits: the 10th and 90th percentile ranks. */
+  rank_low: number;
+  rank_high: number;
   model: {
     size_base_usd: number;
     category_factor: number;
@@ -146,6 +149,8 @@ export interface RadarRow {
   category_factor: number;
   growth_multiplier: number;
   maturity_multiplier: number;
+  rank_low: number;
+  rank_high: number;
   farm_steps: string[];
 }
 
@@ -168,6 +173,16 @@ export interface HeldOut {
   baseline_median_abs_log_err: number;
 }
 
+/** One row's rank range across the bootstrap refits: the 10th and 90th percentile ranks. */
+export interface RankRange {
+  low: number;
+  high: number;
+}
+
+/** How many bootstrap refits the rank ranges come from, and their fixed seed. */
+export const BOOTSTRAP_REPS = 40;
+export const BOOTSTRAP_SEED = 20261209;
+
 /** Everything the dashboard needs: the board, the live set, the fitted model, its validation. */
 export interface RadarData {
   as_of: string;
@@ -176,6 +191,7 @@ export interface RadarData {
   model: ModelConstants;
   model_version: string;
   heldout: HeldOut;
+  bootstrap_reps: number;
   watchlist_size: number;
   board_size: number;
   early_size: number;
@@ -318,6 +334,63 @@ export function heldOutCheck(peers: SnapshotProtocol[]): HeldOut {
   };
 }
 
+/**
+ * A small deterministic generator (mulberry32): the bootstrap refits are seeded, so two runs of
+ * the program draw the same resamples and write the same rank ranges.
+ */
+export function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Rank ranges by bootstrap: refit the size curve and the category factors on resamples (drawn with
+ * replacement, same size) of the live-token peers, rescore every board row under each refit, and
+ * take the 10th and 90th percentile of each row's ranks across the refits. A row whose range is
+ * narrow holds its place whatever the peer sample; a wide range says the peers do not pin it down.
+ * Growth and maturity stay fixed: only the fitted curve and the peer factors are resampled.
+ */
+export function bootstrapRankRanges(
+  board: BoardRow[],
+  snapshot: Snapshot,
+  model: ModelConstants,
+  reps: number = BOOTSTRAP_REPS,
+): Map<string, RankRange> {
+  const peers = fitSet(snapshot);
+  const protos = new Map<string, SnapshotProtocol>();
+  for (const p of snapshot.protocols) protos.set(p.slug, p);
+  const ranks = new Map<string, number[]>();
+  for (const row of board) ranks.set(row.slug, []);
+  const rand = mulberry32(BOOTSTRAP_SEED);
+  for (let rep = 0; rep < reps; rep++) {
+    const sample: SnapshotProtocol[] = [];
+    for (let i = 0; i < peers.length; i++) sample.push(peers[Math.floor(rand() * peers.length)]!);
+    const curve = fitSizeCurve(sample);
+    const factors = fitCategoryFactors(sample, curve);
+    const refit: ModelConstants = { ...model, intercept: curve.intercept, slope: curve.slope, category_factors: factors };
+    const scored = board.map((row) => ({
+      slug: row.slug,
+      implied: impliedValue(protos.get(row.slug)!, snapshot.as_of, refit).implied,
+    }));
+    scored.sort((a, b) => b.implied - a.implied || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
+    scored.forEach((s, i) => ranks.get(s.slug)!.push(i + 1));
+  }
+  const ranges = new Map<string, RankRange>();
+  for (const [slug, list] of ranks) {
+    const sorted = [...list].sort((a, b) => a - b);
+    const p10 = sorted[Math.max(0, Math.floor(0.1 * sorted.length) - 1)]!;
+    const p90 = sorted[Math.min(sorted.length - 1, Math.ceil(0.9 * sorted.length) - 1)]!;
+    ranges.set(slug, { low: p10, high: p90 });
+  }
+  return ranges;
+}
+
 /** The fitted model of one snapshot: curve, category factors and held-out validation. */
 export function fitModel(snapshot: Snapshot): { model: ModelConstants; heldout: HeldOut } {
   const peers = fitSet(snapshot);
@@ -431,6 +504,8 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants): BoardRow[
     watchlist: watch.has(s.p.slug),
     age_days: s.age,
     implied_value_usd: s.implied,
+    rank_low: 0,
+    rank_high: 0,
     model: {
       size_base_usd: Math.round(s.base),
       category_factor: s.factor,
@@ -598,6 +673,8 @@ export function radarRow(row: BoardRow): RadarRow {
     category_factor: row.model.category_factor,
     growth_multiplier: row.model.growth_multiplier,
     maturity_multiplier: row.model.maturity_multiplier,
+    rank_low: row.rank_low,
+    rank_high: row.rank_high,
     farm_steps: row.farm_steps,
   };
 }
@@ -606,6 +683,14 @@ export function radarRow(row: BoardRow): RadarRow {
 export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: RadarData } {
   const { model, heldout } = fitModel(snapshot);
   const board = buildBoard(snapshot, model);
+  const ranges = bootstrapRankRanges(board, snapshot, model);
+  for (const row of board) {
+    const range = ranges.get(row.slug);
+    if (range !== undefined) {
+      row.rank_low = range.low;
+      row.rank_high = range.high;
+    }
+  }
   const live = liveRows(snapshot);
   const early = board.filter((r) => !r.watchlist).length;
   const radar: RadarData = {
@@ -615,6 +700,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     model,
     model_version: MODEL_VERSION,
     heldout,
+    bootstrap_reps: BOOTSTRAP_REPS,
     watchlist_size: snapshot.watchlist.length,
     board_size: board.length,
     early_size: early,
