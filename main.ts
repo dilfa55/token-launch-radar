@@ -86,7 +86,7 @@ for (const name of shots) {
 writeFileSync(join(out, 'dossier.json'), buildDossier(out, { text_max_bytes: TEXT_MAX_BYTES, screenshots: SCREENSHOT_CAPS, dashboard: { max_files: 400, max_bytes: 4_194_304 } }));
 
 process.stdout.write(
-  `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.live_size} live set aside)\n` +
-    `token radar: fitted ln(mcap) = ${radar.model.intercept} + ${radar.model.slope} x ln(TVL) on ${radar.model.n_fit} live-token peers; held-out median abs log error ${radar.heldout.fitted_median_abs_log_err} vs flat-0.25 baseline ${radar.heldout.baseline_median_abs_log_err}\n` +
+  `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.above_floor_size} above floor, ${radar.live_size} live set aside)\n` +
+    `token radar: fitted ln(mcap) = ${radar.model.intercept} + ${radar.model.slope} x ln(TVL) + ${radar.model.chain_coef} x ln(1+chains) on ${radar.model.n_fit} live-token peers; held-out median abs log error ${radar.heldout.fitted_median_abs_log_err} vs flat-0.25 baseline ${radar.heldout.baseline_median_abs_log_err}; launch-odds held-out AUC ${radar.odds.heldout_auc} on ${radar.odds.n_fit} protocols\n` +
     `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (${dash.length} files), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
 );
