@@ -6,14 +6,14 @@
 
 Token Launch Radar ranks the pre-token protocols of the sealed DefiLlama snapshot by fitted implied value — what a token would be worth if the market priced the protocol like its live-token peers — estimates each protocol's launch odds from the snapshot itself, and gives every protocol a concrete farm plan with costs, times and a budget total.
 
-## The models (radar-3-robust-odds)
+## The models (radar-4-calibrated)
 
 Both models are fitted from the snapshot itself, at run time, not chosen by hand. No protocol name is special-cased.
 
 **Implied value** — what a token would be worth if it launched:
 
 1. **Robust size curve.** A Huber regression of ln(market cap) on ln(TVL) and ln(1 + chain count) over the snapshot's 119 live-token protocols (CEX excluded): `ln(mcap) = 7.584032 + 0.491916 x ln(TVL) + chain_coef x ln(1 + chains)`. Huber weights down-weight the wild outliers a plain least-squares fit chases. The slope well below 1 says big protocols trade at a much smaller multiple of TVL than small ones, so a flat multiple would overvalue the giants.
-2. **Category peer factor.** For each category, the median of its live peers' market cap against the curve, shrunk toward 1 with weight n / (n + 8) and clamped to [0.6, 1.8].
+2. **Category peer factor.** For each category, the median of its live peers' market cap against the curve, shrunk toward 1 with weight n / (n + 8) and clamped to [0.6, 1.8]. Log-space shrinkage (n / (n + 16)) was re-tested against it on the held-out folds and lost on median error (1.252 vs 1.227), so the linear shrink stayed; both cores are scored in the dashboard's validation table.
 3. **Growth.** Seven-day TVL change, clamped to [-50, 100]%, multiplier `1 + growth / 100 x 0.15` — deliberately small, because fitted on the live peers, seven-day growth carries almost no signal about market cap.
 4. **Maturity.** `0.9 + min(age_days, 1095) / 1095 x 0.1`; age is the days since DefiLlama first listed the protocol.
 
@@ -29,7 +29,7 @@ Validated, not just fitted: a deterministic 5-fold held-out check (folds by slug
 
 - **198 rows**: all 40 watchlist protocols (TVL >= $50M, no token on record), 138 rankable pre-token protocols below the floor, and 20 above the floor that the watchlist rule left out, flagged rather than hidden. There is no early-row cap.
 - **Live-token protocols are set aside** with their market caps and mcap/TVL shown — they are the peers both models are fitted on, never mixed into the ranking.
-- **Farm plans**: eight steps each, derived from the protocol's own record — its category sets the action, its TVL and launch odds set the capital ($25–$250), its age sets the hold (30–60 days), its chains set the gas and the second-network step — ending in a budget total of capital at risk plus estimated gas.
+- **Farm plans**: eight steps each, derived from the protocol's own record — its category sets the action, its TVL and launch odds set the capital ($25–$250), its age sets the hold (30–60 days), its chains set the gas and the second-network step — ending in a budget total of capital at risk, estimated gas and active time, with a stop rule if TVL falls a further 30% or withdrawals pause.
 
 ## Run it
 
@@ -41,6 +41,6 @@ Node 22+, standard library only, no network. The program reads the sealed snapsh
 
 ## The dashboard
 
-`dashboard/` is a static page with no network: a sortable, filterable board (search, category, chain, watchlist-only; sort by implied value, launch odds, expected value, TVL, growth or age), a detail view per protocol (both models' inputs, recomputed in the page and checked against `board.json`, nearest live-token peers by TVL, the eight-step farm plan), a live-token view, a scatter of TVL against implied value, and the fitted models with their held-out validation tables. The three screenshots under `screenshots/` are real renders of this dashboard: the board, a protocol detail, and a filtered view.
+`dashboard/` is a static page with no network: a sortable, filterable board (one-click presets, search, category, chain, watchlist-only, CSV export of the filtered board; sort by implied value, launch odds, expected value, TVL, growth or age), a detail view per protocol (both models' inputs, recomputed in the page and checked against `board.json`, a one-input-at-a-time sensitivity check, nearest live-token peers by TVL, the eight-step farm plan), a live-token view, a scatter of TVL against implied value, and the fitted models with their held-out validation tables. The three screenshots under `screenshots/` are real renders of this dashboard: the board, a protocol detail, and a filtered view.
 
 Implied values and launch odds are this entry's models. They are not a price, a prediction of a launch, or financial advice.

@@ -19,7 +19,10 @@
 //   2. Category peer factor. For each category, the median of (market cap / size-curve base) over
 //      that category's live-token protocols, shrunk toward 1 with weight n / (n + 8) and clamped
 //      to [0.6, 1.8]. A category with one live peer barely moves the base; a category with many
-//      peers speaks. A category with no live peer gets a factor of 1.
+//      peers speaks. A category with no live peer gets a factor of 1. The calibration was
+//      re-tested against log-space shrinkage (weight n / (n + 16)) on the held-out folds below:
+//      the log variant held out worse on median error, so the linear shrink stayed — the
+//      dashboard's validation table scores both, so the choice is evidence, not taste.
 //   3. Growth. change_7d clamped to [-50, 100] per cent; multiplier 1 + growth / 100 x 0.15. The
 //      weight is deliberately small: fitted on the live peers, seven-day growth carries almost no
 //      signal about market cap, so the model lets it nudge the value, never drive it.
@@ -102,7 +105,7 @@ export interface OddsConstants {
 }
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-3-robust-odds';
+export const MODEL_VERSION = 'radar-4-calibrated';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -377,10 +380,17 @@ export function sizeBase(p: SnapshotProtocol, fit: { intercept: number; slope: n
  * category's live-token protocols, shrunk toward 1 with weight n / (n + 8), clamped to [0.6, 1.8],
  * rounded to 4 places. The rounded factors are the ones scoring uses, so the dashboard's recompute
  * matches board.json exactly.
+ *
+ * The shrink itself was re-calibrated for this version: log-space shrinkage with weight
+ * n / (n + 16) is the prettier geometry for a multiplier, and it was fitted and scored on the
+ * same held-out folds — where it lost on median error to the linear shrink. So linear stayed,
+ * and the held-out check keeps the log variant as a scored candidate in the dashboard table:
+ * a calibration the reader can audit, including the road not taken.
  */
 export function fitCategoryFactors(
   peers: SnapshotProtocol[],
   fit: { intercept: number; slope: number; chain_coef: number },
+  shrink: 'log16' | 'linear8' = 'linear8',
 ): Record<string, number> {
   const byCategory = new Map<string, number[]>();
   for (const p of peers) {
@@ -392,8 +402,11 @@ export function fitCategoryFactors(
   }
   const factors: Record<string, number> = {};
   for (const [key, ratios] of [...byCategory.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) {
-    const w = ratios.length / (ratios.length + 8);
-    const f = w * median(ratios) + (1 - w) * 1;
+    const med = median(ratios);
+    const f =
+      shrink === 'log16'
+        ? Math.exp((ratios.length / (ratios.length + 16)) * Math.log(Math.max(med, 1e-9)))
+        : (ratios.length / (ratios.length + 8)) * med + (8 / (ratios.length + 8)) * 1;
     factors[key] = round4(Math.min(1.8, Math.max(0.6, f)));
   }
   return factors;
@@ -415,6 +428,7 @@ export function categoryFactor(p: SnapshotProtocol, factors: Record<string, numb
 export function heldOutCheck(peers: SnapshotProtocol[]): HeldOut {
   const folds = 5;
   const coreErrs: number[] = [];
+  const logShrinkErrs: number[] = [];
   const olsErrs: number[] = [];
   const sizeOnlyErrs: number[] = [];
   const baselineErrs: number[] = [];
@@ -423,6 +437,7 @@ export function heldOutCheck(peers: SnapshotProtocol[]): HeldOut {
     const train = peers.filter((_, i) => i % folds !== f);
     const fit = fitSizeCurve(train);
     const factors = fitCategoryFactors(train, fit);
+    const logFactors = fitCategoryFactors(train, fit, 'log16');
     // The plainer core: ordinary least squares of ln(mcap) on ln(TVL) alone, no robustness,
     // no chain spread, the same category factors on top.
     const x = train.map((p) => [1, Math.log(Math.max(p.tvl_usd, 1))]);
@@ -433,6 +448,8 @@ export function heldOutCheck(peers: SnapshotProtocol[]): HeldOut {
     for (const p of test) {
       const core = sizeBase(p, fit) * categoryFactor(p, factors);
       coreErrs.push(Math.abs(Math.log(core / p.mcap_usd!)));
+      const logCore = sizeBase(p, fit) * categoryFactor(p, logFactors);
+      logShrinkErrs.push(Math.abs(Math.log(logCore / p.mcap_usd!)));
       sizeOnlyErrs.push(Math.abs(Math.log(sizeBase(p, fit) / p.mcap_usd!)));
       const plain = sizeBase(p, olsFit) * categoryFactor(p, olsFactors);
       olsErrs.push(Math.abs(Math.log(plain / p.mcap_usd!)));
@@ -452,6 +469,11 @@ export function heldOutCheck(peers: SnapshotProtocol[]): HeldOut {
         name: 'Robust curve + chains + category (this model)',
         median_abs_log_err: med(coreErrs),
         mean_abs_log_err: mean(coreErrs),
+      },
+      {
+        name: 'Robust curve + category, log shrink n/(n+16)',
+        median_abs_log_err: med(logShrinkErrs),
+        mean_abs_log_err: mean(logShrinkErrs),
       },
       {
         name: 'Robust curve + chains, no category factor',
@@ -906,6 +928,14 @@ export function farmSteps(p: SnapshotProtocol, age: number | null, odds: number)
   const shrinking = (p.change_7d ?? 0) < -10;
   const txCount = 3 + weeks + (secondChain !== null ? 1 : 0);
   const gasTotal = Math.round(gas.mid * txCount * 100) / 100;
+  // Active minutes, summed from the steps below: wallet setup, first position, second
+  // product/chain, the weekly habit plus points check, approval hygiene, claim and log.
+  // Stated in the final budget so the plan prices the reader's time, not only their gas.
+  const activeMinutes = 10 + 15 + (secondChain !== null ? 15 : 10) + weeks * 15 + 10 + 15;
+  const activeLabel =
+    activeMinutes >= 90
+      ? `about ${(activeMinutes / 60).toFixed(1)} hours of active time spread over ${weeks} weeks`
+      : `about ${activeMinutes} minutes of active time spread over ${weeks} weeks`;
   const steps: FarmStep[] = [
     {
       text: `Use a fresh wallet that holds only the funds you plan to farm, keep its seed phrase offline, and reach ${p.name} only through the link its own documentation publishes, never a search ad or a message.`,
@@ -955,7 +985,7 @@ export function farmSteps(p: SnapshotProtocol, age: number | null, odds: number)
       time: '10 minutes',
     },
     {
-      text: `When ${p.name} publishes a claim, claim only from its own link, then write the wallet, dates, capital and every transaction into a farm log so the position can be repeated or unwound. Budget for the whole plan: $${capital} of capital at risk plus about $${gasTotal} of gas across roughly ${txCount} transactions.`,
+      text: `When ${p.name} publishes a claim, claim only from its own link, then write the wallet, dates, capital and every transaction into a farm log so the position can be repeated or unwound. Budget for the whole plan: $${capital} of capital at risk plus about $${gasTotal} of gas across roughly ${txCount} transactions, and ${activeLabel}. Stop rule: if TVL falls a further 30% or withdrawals pause, exit at the first window.`,
       cost: `about $${gasTotal} of gas in total, capital returned on exit if the protocol honours withdrawals`,
       time: '15 minutes to claim and log',
     },

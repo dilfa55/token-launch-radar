@@ -232,14 +232,51 @@
     watch.addEventListener('change', function () { state.watchlistOnly = watch.checked; writeHash(); render(); });
     var pre = el('button', { type: 'button', 'aria-pressed': state.tab === 'pre-token' ? 'true' : 'false', text: 'Pre-token', onclick: function () { state.tab = 'pre-token'; render(); } });
     var live = el('button', { type: 'button', 'aria-pressed': state.tab === 'live' ? 'true' : 'false', text: 'Live token', onclick: function () { state.tab = 'live'; render(); } });
-    return el('div', { class: 'controls' },
+    // One-click starting points for a reader who does not yet know the board: each preset is
+    // only a combination of the same search/filter/sort state the controls below expose, so
+    // the URL hash still describes exactly what is on screen.
+    var presets = [
+      ['Top expected value', function () { state.sort = 'ev'; state.dir = -1; state.category = 'all'; state.watchlistOnly = false; }],
+      ['Watchlist only', function () { state.watchlistOnly = true; state.sort = 'implied'; state.dir = -1; }],
+      ['RWA', function () { state.category = 'RWA'; state.watchlistOnly = false; }],
+      ['Derivatives', function () { state.category = 'Derivatives'; state.watchlistOnly = false; }],
+      ['Reset', function () { state.q = ''; state.category = 'all'; state.chain = 'all'; state.watchlistOnly = false; state.sort = 'implied'; state.dir = -1; }],
+    ];
+    var presetRow = el('div', { class: 'presets', 'aria-label': 'Board presets' },
+      el('span', { class: 'sub', text: 'Start:' }),
+      presets.map(function (p) {
+        return el('button', { type: 'button', class: 'chip', text: p[0], onclick: function () { p[1](); writeHash(); render(); } });
+      }),
+      el('button', { type: 'button', class: 'chip', text: 'Export CSV', onclick: exportCsv })
+    );
+    return el('div', null, presetRow, el('div', { class: 'controls' },
       el('div', { class: 'field' }, el('label', { for: 'q', text: 'Search' }), search),
       el('div', { class: 'field' }, el('label', { for: 'category', text: 'Category' }), select),
       el('div', { class: 'field' }, el('label', { for: 'chain', text: 'Chain' }), chainSelect),
       el('label', { class: 'check', for: 'watchlist-only' }, watch, 'Watchlist only'),
       el('div', { class: 'field' }, el('span', { class: 'sub', text: 'Token status' }), el('div', { class: 'tabs' }, pre, live)),
       el('span', { class: 'count', text: state.tab === 'pre-token' ? rows().length + ' rows shown' : DATA.live.length + ' live-token protocols' })
-    );
+    ));
+  }
+
+  // The filtered board as a spreadsheet file, built in the page from the same rows on screen:
+  // a reader farming from this radar keeps their shortlist next to their farm log.
+  function exportCsv() {
+    var head = ['rank', 'name', 'slug', 'category', 'chains', 'tvl_usd', 'change_7d', 'age_days', 'implied_value_usd', 'launch_odds', 'expected_value_usd', 'ev_rank', 'rank_low', 'rank_high', 'watchlist', 'above_floor'];
+    function cell(v) {
+      var s = v === null || v === undefined ? '' : String(v);
+      return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    }
+    var lines = [head.join(',')].concat(sortedRows(rows()).map(function (r) {
+      return [r.rank, r.name, r.slug, r.category || 'Other', (r.chains || []).join(';'), r.tvl_usd, r.change_7d, r.age_days,
+        r.implied_value_usd, r.launch_odds, r.expected_value_usd, r.ev_rank, r.rank_low, r.rank_high, r.watchlist, r.above_floor].map(cell).join(',');
+    }));
+    var blob = new Blob([lines.join('\n') + '\n'], { type: 'text/csv' });
+    var a = el('a', { href: URL.createObjectURL(blob), download: 'token-radar-board.csv' });
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
   }
 
   function sortHeader(key, label) {
@@ -287,8 +324,11 @@
           el('div', { class: 'bar', 'aria-hidden': 'true' }, el('i', { style: 'width:' + Math.max(3, Math.round((r.implied_value_usd / max) * 100)) + '%' })),
           el('span', { class: 'num', text: fmtUsd(r.implied_value_usd) })
         )),
-        el('td', { class: 'num', text: fmtOdds(r.launch_odds) }),
-        el('td', { class: 'num', text: fmtUsd(r.expected_value_usd) }),
+        el('td', null, el('div', { class: 'implied' },
+          el('div', { class: 'bar odds', 'aria-hidden': 'true' }, el('i', { style: 'width:' + Math.round(r.launch_odds * 100) + '%' })),
+          el('span', { class: 'num', text: fmtOdds(r.launch_odds) })
+        )),
+        el('td', { class: 'num ev', text: fmtUsd(r.expected_value_usd) }),
         el('td', { class: 'num sub', text: '#' + r.rank_low + '–' + r.rank_high })
       );
       tbody.appendChild(tr);
@@ -382,7 +422,7 @@
       el('div', { class: 'formula' },
         'implied = round( exp(' + m.intercept + ' + ' + m.slope + ' x ln(tvl_usd) + ' + m.chain_coef + ' x ln(1 + chains)) x category_factor x (1 + clamp(change_7d, ' + m.growth_floor + ', ' + m.growth_cap + ') / 100 x ' + m.growth_weight + ') x (' + m.maturity_floor + ' + min(age_days, ' + m.maturity_days + ') / ' + m.maturity_days + ' x ' + m.maturity_range + ') )'
       ),
-      el('p', { class: 'sub', text: 'The size curve is a Huber-robust regression of ln(market cap) on ln(TVL) and chain count over the snapshot\u2019s ' + m.n_fit + ' live-token protocols (CEX excluded): the wild outliers that drag a plain least-squares fit are down-weighted instead of obeyed. Its slope of ' + m.slope + ' says big protocols trade at a much smaller multiple of TVL than small ones, so a flat multiple would overvalue the giants. Each category\u2019s factor is the median of its live peers\u2019 market cap against the curve, shrunk toward 1 with weight n / (n + 8) and clamped to [0.6, 1.8]; a category with no live peer gets 1. Growth and maturity are small nudges on purpose: fitted on the live peers, seven-day growth carries almost no signal about market cap, so it may tilt a value but never drive it. Age is the time since the protocol was first listed, the best record of how long it has run with no token; an unlisted age uses ' + m.unknown_age_days + ' days.' }),
+      el('p', { class: 'sub', text: 'The size curve is a Huber-robust regression of ln(market cap) on ln(TVL) and chain count over the snapshot\u2019s ' + m.n_fit + ' live-token protocols (CEX excluded): the wild outliers that drag a plain least-squares fit are down-weighted instead of obeyed. Its slope of ' + m.slope + ' says big protocols trade at a much smaller multiple of TVL than small ones, so a flat multiple would overvalue the giants. Each category\u2019s factor is the median of its live peers\u2019 market cap against the curve, shrunk toward 1 with weight n / (n + 8) and clamped to [0.6, 1.8]; log-space shrinkage was re-tested against it on the held-out folds below and lost on median error, so the linear shrink stayed and both are scored in the table. A category with no live peer gets 1. Growth and maturity are small nudges on purpose: fitted on the live peers, seven-day growth carries almost no signal about market cap, so it may tilt a value but never drive it. Age is the time since the protocol was first listed, the best record of how long it has run with no token; an unlisted age uses ' + m.unknown_age_days + ' days.' }),
       scatter(),
       el('h3', { text: 'Held out, not fitted' }),
       el('p', { class: 'sub', text: 'A deterministic 5-fold check over the same ' + h.n_fit + ' live-token protocols (folds by slug order, each fold refitted on the other four fifths) scores the value core against simpler cores. Log error is the honest unit here: 1.0 means the prediction is off by a factor of e.' }),
@@ -468,6 +508,15 @@
         el('div', { class: 'total' }, el('span', { text: 'Expected value (odds x implied)' }), el('b', { class: 'num', text: fmtUsd(row.expected_value_usd) }))
       ),
       el('p', { class: 'sub', text: 'Model ' + DATA.model_version + ': the same functions score every protocol. The page recomputes this row as ' + fmtUsd(recomputed) + ' implied and ' + fmtOdds(recomputedOdds) + ' odds' + (recomputed === row.implied_value_usd && recomputedOdds === row.launch_odds ? ', the same numbers board.json carries.' : ', which differ from the board: the data would be stale.') + ' These are estimates, not a price or a launch date: implied value says what the token would be worth priced like its live-token peers, and odds says how often protocols like this one turn out to have a token in this snapshot.' }),
+      el('h3', { text: 'How much the estimate moves' }),
+      el('p', { class: 'sub', text: 'The same model, one input changed at a time, recomputed in this page. A value that survives these is a sturdier farm than one that needs every input to stay kind; the bootstrap rank range above says the same thing across peer samples.' }),
+      el('div', { class: 'equation' },
+        el('div', null, el('span', { text: 'TVL 20% lower' }), el('b', { class: 'num', text: fmtUsd(impliedOf(Object.assign({}, row, { tvl_usd: Math.round(row.tvl_usd * 0.8) }), DATA.model)) })),
+        el('div', null, el('span', { text: 'TVL 20% higher' }), el('b', { class: 'num', text: fmtUsd(impliedOf(Object.assign({}, row, { tvl_usd: Math.round(row.tvl_usd * 1.2) }), DATA.model)) })),
+        el('div', null, el('span', { text: 'Seven-day growth flat (0%)' }), el('b', { class: 'num', text: fmtUsd(impliedOf(Object.assign({}, row, { change_7d: 0 }), DATA.model)) })),
+        el('div', null, el('span', { text: 'No category factor (x 1)' }), el('b', { class: 'num', text: fmtUsd(Math.round(row.implied_value_usd / row.category_factor)) })),
+        el('div', null, el('span', { text: 'Category evidence behind the factor' }), el('b', { class: 'num', text: (DATA.model.category_peer_n[row.category || 'Other'] || 0) + ' live peers' }))
+      ),
       el('h3', { text: 'Nearest live-token peers by TVL' }),
       el('table', { class: 'peers' },
         el('thead', null, el('tr', null,
@@ -506,8 +555,12 @@
   function render() {
     app.textContent = '';
     var shell = el('div', { class: 'shell' });
-    shell.appendChild(header());
-    shell.appendChild(lede());
+    // The dark hero band carries the claim and the evidence for it; the board below stays a
+    // light, dense table a reader can scan. One deliberate contrast, not a theme toggle.
+    var hero = el('div', { class: 'hero' });
+    hero.appendChild(header());
+    hero.appendChild(lede());
+    shell.appendChild(hero);
     shell.appendChild(controls());
     shell.appendChild(state.tab === 'pre-token' ? boardTable() : liveTable());
     if (state.tab === 'pre-token') shell.appendChild(modelPanel());
@@ -525,5 +578,10 @@
   render();
   window.addEventListener('keydown', function (e) {
     if (e.key === 'Escape' && dialog.open) dialog.close();
+    // '/' jumps to search from anywhere on the board, the way a reader expects.
+    if (e.key === '/' && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) {
+      var q = document.getElementById('q');
+      if (q) { e.preventDefault(); q.focus(); q.select(); }
+    }
   });
 })();

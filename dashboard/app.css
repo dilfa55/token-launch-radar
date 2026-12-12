@@ -50,6 +50,36 @@ a { color: var(--accent); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .shell { max-width: 1320px; margin: 0 auto; padding: 0 var(--step-6) var(--step-7); }
+/* Dark hero band: the claim, its evidence and the top expected values sit on deep green;
+   the working board below stays light and dense. */
+.hero {
+  margin: var(--step-4) calc(-1 * var(--step-5)) 0; padding: 0 var(--step-5);
+  background: #07392a;
+  color: #eaf4ee; border-radius: 18px; box-shadow: 0 12px 32px rgba(8, 63, 46, 0.22);
+}
+.hero .top { border-bottom-color: rgba(234, 244, 238, 0.18); }
+.hero .brand-name { color: #9dc3b2; }
+.hero .mark { background: #e8b93e; box-shadow: 0 0 0 4px rgba(232, 185, 62, 0.22); }
+.hero .top-meta { color: #9dc3b2; }
+.hero .top-meta b { color: #eaf4ee; }
+.hero h1 { font-size: 34px; color: #ffffff; }
+.hero .lede { padding: var(--step-5) 0; }
+.hero .lede p { color: #c4ddd2; }
+.hero .lede p b { color: #ffffff; }
+.hero .facts { border-left-color: rgba(234, 244, 238, 0.18); }
+.hero .fact span { color: #9dc3b2; }
+.hero .fact b { color: #ffffff; }
+.hero .spot-card { background: rgba(234, 244, 238, 0.08); border: 1px solid rgba(234, 244, 238, 0.16); }
+.hero .spot-card span { color: #e8b93e; }
+.presets { display: flex; flex-wrap: wrap; align-items: center; gap: var(--step-2); padding-top: var(--step-4); }
+.chip {
+  min-height: 30px; padding: 0 var(--step-3); border: 1px solid var(--border); border-radius: 999px;
+  background: var(--surface); color: var(--ink-soft); font-size: 13px;
+}
+.chip:hover { border-color: var(--accent); color: var(--accent-deep); }
+.bar.odds { width: 56px; }
+.bar.odds i { background: #c98f16; }
+td.ev { font-weight: 650; color: var(--accent-deep); }
 .top {
   display: flex; align-items: center; justify-content: space-between; gap: var(--step-5);
   padding: var(--step-4) 0; border-bottom: 1px solid var(--border);
